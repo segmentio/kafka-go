@@ -1072,8 +1072,8 @@ func (r *Reader) SetOffset(offset int64) error {
 		r.offset = offset
 
 		if r.version != 0 {
-			r.start(r.getTopicPartitionOffset())
 			r.drainMsgs()
+			r.start(r.getTopicPartitionOffset())
 		}
 
 		r.activateReadLag()
