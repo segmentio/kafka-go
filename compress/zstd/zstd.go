@@ -10,11 +10,18 @@ import (
 
 // Codec is the implementation of a compress.Codec which supports creating
 // readers and writers for kafka messages compressed with zstd.
+// Configure a Codec before its first use.
 type Codec struct {
 	// The compression level configured on writers created by the codec.
 	//
 	// Default to 3.
 	Level int
+
+	// WindowSize is the maximum compression window in bytes. A nonzero
+	// value must be a power of two in the Zstandard library's supported
+	// range. Smaller windows can reduce encoder memory at the cost of
+	// compression ratio. Zero uses the library default.
+	WindowSize int
 
 	encoderPool sync.Pool // *encoder
 }
@@ -98,11 +105,15 @@ func (r *reader) WriteTo(w io.Writer) (int64, error) {
 func (c *Codec) NewWriter(w io.Writer) io.WriteCloser {
 	p := new(writer)
 	if enc, _ := c.encoderPool.Get().(*zstd.Encoder); enc == nil {
-		z, err := zstd.NewWriter(w,
+		opts := []zstd.EOption{
 			zstd.WithEncoderLevel(c.zstdLevel()),
 			zstd.WithEncoderConcurrency(1),
 			zstd.WithZeroFrames(true),
-		)
+		}
+		if c.WindowSize != 0 {
+			opts = append(opts, zstd.WithWindowSize(c.WindowSize))
+		}
+		z, err := zstd.NewWriter(w, opts...)
 		if err != nil {
 			p.err = err
 		} else {
