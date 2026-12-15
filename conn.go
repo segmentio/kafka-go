@@ -846,12 +846,13 @@ func (c *Conn) ReadBatchWith(cfg ReadBatchConfig) *Batch {
 	}
 
 	var throttle int32
+	var noTopics bool
 	var highWaterMark int64
 	var remain int
 
 	switch fetchVersion {
 	case v10:
-		throttle, highWaterMark, remain, err = readFetchResponseHeaderV10(&c.rbuf, size)
+		throttle, highWaterMark, remain, noTopics, err = readFetchResponseHeaderV10(&c.rbuf, size)
 	case v5:
 		throttle, highWaterMark, remain, err = readFetchResponseHeaderV5(&c.rbuf, size)
 	default:
@@ -862,7 +863,7 @@ func (c *Conn) ReadBatchWith(cfg ReadBatchConfig) *Batch {
 	}
 
 	var msgs *messageSetReader
-	if err == nil {
+	if err == nil && !noTopics {
 		if highWaterMark == offset {
 			msgs = &messageSetReader{empty: true}
 		} else {
@@ -878,6 +879,7 @@ func (c *Conn) ReadBatchWith(cfg ReadBatchConfig) *Batch {
 		msgs:          msgs,
 		deadline:      adjustedDeadline,
 		throttle:      makeDuration(throttle),
+		noTopics:      noTopics,
 		lock:          lock,
 		topic:         c.topic,          // topic is copied to Batch to prevent race with Batch.close
 		partition:     int(c.partition), // partition is copied to Batch to prevent race with Batch.close

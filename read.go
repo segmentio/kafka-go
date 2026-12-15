@@ -457,7 +457,7 @@ func readFetchResponseHeaderV5(r *bufio.Reader, size int) (throttle int32, water
 
 }
 
-func readFetchResponseHeaderV10(r *bufio.Reader, size int) (throttle int32, watermark int64, remain int, err error) {
+func readFetchResponseHeaderV10(r *bufio.Reader, size int) (throttle int32, watermark int64, remain int, noTopics bool, err error) {
 	var n int32
 	var errorCode int16
 	type AbortedTransaction struct {
@@ -491,6 +491,13 @@ func readFetchResponseHeaderV10(r *bufio.Reader, size int) (throttle int32, wate
 	}
 
 	if remain, err = readInt32(r, remain, &n); err != nil {
+		return
+	}
+
+	// A throttled broker can omit all topics. Only accept a complete
+	// response so the next fetch starts on a frame boundary.
+	if n == 0 && throttle > 0 && remain == 0 {
+		noTopics = true
 		return
 	}
 
