@@ -3,6 +3,7 @@ package kafka
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -1995,4 +1996,68 @@ func testReaderTopicRecreated(t *testing.T, ctx context.Context, r *Reader) {
 	// expect an error, since the offset should now be out of range
 	_, err = r.ReadMessage(ctx)
 	require.ErrorIs(t, err, OffsetOutOfRange)
+}
+
+func TestReaderCancelDuringBatchDelivery(t *testing.T) {
+	client, broker := net.Pipe()
+	defer broker.Close()
+	conn := NewConn(client, "topic", 0)
+	defer conn.Close()
+	conn.apiVersions.Store(apiVersionMap{fetch: {MaxVersion: 10}})
+	conn.offset = 42
+
+	msgs := make(chan readerMessage)
+	r := reader{
+		stats: &readerStats{}, msgs: msgs, maxBytes: 1024,
+		maxWait: 5 * time.Second, readBatchTimeout: 30 * time.Second,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	var offset int64
+	go func() {
+		var err error
+		offset, err = r.read(ctx, 42, conn)
+		done <- err
+	}()
+
+	require.NoError(t, broker.SetDeadline(time.Now().Add(5*time.Second)))
+	var size int32
+	require.NoError(t, binary.Read(broker, binary.BigEndian, &size))
+	request := make([]byte, size)
+	_, err := io.ReadFull(broker, request)
+	require.NoError(t, err)
+
+	// Withhold the end of the third record so draining the batch needs more I/O.
+	fetch := fetchResponseBuilder{
+		header: fetchResponseHeader{topic: "topic", highWatermarkOffset: 45},
+		msgSets: []messageSetBuilder{v1MessageSetBuilder{msgs: []Message{
+			{Offset: 42}, {Offset: 43}, {Offset: 44, Value: []byte("tail")},
+		}}},
+	}
+	response := newWB().call(func(wb *kafkaWriteBuffer) {
+		wb.writeInt32(int32(4 + fetch.Len()))
+		wb.Write(request[4:8]) // correlation ID
+		wb.Write(fetch.bytes())
+	})
+	_, err = broker.Write(response[:len(response)-1])
+	require.NoError(t, err)
+	select {
+	case msg := <-msgs:
+		require.Equal(t, int64(42), msg.message.Offset)
+	case err := <-done:
+		t.Fatalf("read ended before delivery: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no first message")
+	}
+
+	// The second record cannot be delivered once the reader is canceled.
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, int64(43), offset)
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader blocked draining the canceled batch")
+	}
 }
