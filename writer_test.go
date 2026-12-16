@@ -1037,3 +1037,42 @@ type staticBalancer struct {
 func (b *staticBalancer) Balance(_ Message, partitions ...int) int {
 	return b.partition
 }
+
+func TestWriterCloseDoesNotWaitForBatchesStartedAfterClose(t *testing.T) {
+	w := &Writer{Addr: TCP("127.0.0.1:9092"), Topic: "test"}
+	if !w.enter() {
+		t.Fatal("writer is already closed")
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		w.Close()
+		close(closed)
+	}()
+
+	for {
+		w.mutex.Lock()
+		isClosed := w.closed
+		w.mutex.Unlock()
+		if isClosed {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	_, ok := w.batchMessages(
+		[]Message{{Value: []byte("payload")}},
+		map[topicPartition][]int32{{topic: "test", partition: 0}: {0}},
+	)
+	if ok {
+		t.Error("batches were created for a closed writer")
+	}
+
+	w.leave()
+
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return")
+	}
+}
