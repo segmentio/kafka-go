@@ -1,14 +1,14 @@
-version: 2
+version: 2.1
 jobs:
   lint:
     docker:
-      - image: golangci/golangci-lint:v1.45-alpine
+      - image: golangci/golangci-lint:v2.16.0
     steps:
       - checkout
       - run: golangci-lint run
 
   kafka-270:
-    working_directory: &working_directory /go/src/github.com/segmentio/kafka-go
+    working_directory: &working_directory ~/project
     environment:
       KAFKA_VERSION: "2.7.0"
 
@@ -23,18 +23,13 @@ jobs:
       # TODO: Figure out why these are happening and fix them (they don't appear to be new).
       KAFKA_SKIP_NETTEST: "1"
     docker:
-    - image: circleci/golang
+    - image: cimg/go:1.26.11
     - image: bitnamilegacy/zookeeper:latest
-      ports:
-      - 2181:2181
       environment:
-        ALLOW_ANONYMOUS_LOGIN: yes
+        ALLOW_ANONYMOUS_LOGIN: 'yes'
     - image: bitnamilegacy/kafka:2.7.0
-      ports:
-      - 9092:9092
-      - 9093:9093
       environment: &environment
-        KAFKA_CFG_BROKER_ID: 1
+        KAFKA_CFG_BROKER_ID: '1'
         KAFKA_CFG_DELETE_TOPIC_ENABLE: 'true'
         KAFKA_CFG_ADVERTISED_HOST_NAME: 'localhost'
         KAFKA_CFG_ADVERTISED_PORT: '9092'
@@ -47,7 +42,7 @@ jobs:
         KAFKA_CFG_AUTHORIZER_CLASS_NAME: 'kafka.security.auth.SimpleAclAuthorizer'
         KAFKA_CFG_ALLOW_EVERYONE_IF_NO_ACL_FOUND: 'true'
         KAFKA_OPTS: "-Djava.security.auth.login.config=/opt/bitnami/kafka/config/kafka_jaas.conf"
-        ALLOW_PLAINTEXT_LISTENER: yes
+        ALLOW_PLAINTEXT_LISTENER: 'yes'
       entrypoint: &entrypoint
         - "/bin/bash"
         - "-c"
@@ -55,14 +50,14 @@ jobs:
     steps: &steps
     - checkout
     - restore_cache:
-        key: kafka-go-mod-{{ checksum "go.sum" }}-1
+        key: kafka-go-mod-{{ checksum "go.sum" }}-2
     - run:
         name: Download dependencies
         command: go mod download
     - save_cache:
-        key: kafka-go-mod-{{ checksum "go.sum" }}-1
+        key: kafka-go-mod-{{ checksum "go.sum" }}-2
         paths:
-        - /go/pkg/mod
+        - ~/go/pkg/mod
     - run:
         name: Wait for kafka
         command: ./scripts/wait-for-kafka.sh
@@ -93,16 +88,11 @@ jobs:
       # TODO: Figure out why these are happening and fix them (they don't appear to be new).
       KAFKA_SKIP_NETTEST: "1"
     docker:
-    - image: circleci/golang
+    - image: cimg/go:1.26.11
     - image: bitnamilegacy/zookeeper:latest
-      ports:
-      - 2181:2181
       environment:
-        ALLOW_ANONYMOUS_LOGIN: yes
+        ALLOW_ANONYMOUS_LOGIN: 'yes'
     - image: bitnamilegacy/kafka:2.8.1
-      ports:
-      - 9092:9092
-      - 9093:9093
       environment: *environment
       entrypoint: *entrypoint
     steps: *steps
@@ -123,16 +113,11 @@ jobs:
       # TODO: Figure out why these are happening and fix them (they don't appear to be new).
       KAFKA_SKIP_NETTEST: "1"
     docker:
-    - image: circleci/golang
+    - image: cimg/go:1.26.11
     - image: bitnamilegacy/zookeeper:latest
-      ports:
-      - 2181:2181
       environment:
-        ALLOW_ANONYMOUS_LOGIN: yes
+        ALLOW_ANONYMOUS_LOGIN: 'yes'
     - image: bitnamilegacy/kafka:3.7.0
-      ports:
-        - 9092:9092
-        - 9093:9093
       environment:
         <<: *environment
         KAFKA_CFG_AUTHORIZER_CLASS_NAME: 'kafka.security.authorizer.AclAuthorizer'
@@ -158,7 +143,7 @@ jobs:
   #     # TODO: Figure out why these are happening and fix them (they don't appear to be new).
   #     KAFKA_SKIP_NETTEST: "1"
   #   docker:
-  #   - image: circleci/golang
+  #   - image: cimg/go:1.26.11
   #   - image: bitnamilegacy/kafka:4.0.0
   #     ports:
   #       - 9092:9092
@@ -175,7 +160,7 @@ jobs:
   #       KAFKA_CFG_INTER_BROKER_LISTENER_NAME: PLAIN
   #       KAFKA_CFG_SASL_ENABLED_MECHANISMS: 'PLAIN,SCRAM-SHA-256,SCRAM-SHA-512'
   #       KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@localhost:9094
-  #       ALLOW_PLAINTEXT_LISTENER: yes
+  #       ALLOW_PLAINTEXT_LISTENER: 'yes'
   #       KAFKA_CFG_ALLOW_EVERYONE_IF_NO_ACL_FOUND: 'true'
   #       KAFKA_OPTS: "-Djava.security.auth.login.config=/opt/bitnami/kafka/config/kafka_jaas.conf"
   #       KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: 'true'
@@ -192,7 +177,6 @@ jobs:
   #   steps: *steps
 
 workflows:
-  version: 2
   run:
     jobs:
     - lint
