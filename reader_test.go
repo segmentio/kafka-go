@@ -828,7 +828,7 @@ func TestReaderConsumerGroup(t *testing.T) {
 
 		{
 			scenario:   "consumer group rebalance",
-			partitions: 3,
+			partitions: 2,
 			function:   testReaderConsumerGroupRebalance,
 		},
 
@@ -1643,17 +1643,22 @@ func TestConsumerGroupWithGroupTopicsMultiple(t *testing.T) {
 
 func getOffsets(t *testing.T, config ReaderConfig) map[int]int64 {
 	// minimal config required to lookup coordinator
-	cg := ConsumerGroup{
-		config: ConsumerGroupConfig{
-			ID:      config.GroupID,
-			Brokers: config.Brokers,
-			Dialer:  config.Dialer,
-		},
+	cgConfig := ConsumerGroupConfig{
+		ID:      config.GroupID,
+		Brokers: config.Brokers,
+		Topics:  []string{config.Topic},
+		Dialer:  config.Dialer,
 	}
+	// Validate fills in the defaults, including the connect function that
+	// coordinator() calls; without it coordinator() dereferences a nil func.
+	if err := cgConfig.Validate(); err != nil {
+		t.Fatalf("invalid consumer group config: %v", err)
+	}
+	cg := ConsumerGroup{config: cgConfig}
 
 	conn, err := cg.coordinator()
 	if err != nil {
-		t.Errorf("unable to connect to coordinator: %v", err)
+		t.Fatalf("unable to connect to coordinator: %v", err)
 	}
 	defer conn.Close()
 
