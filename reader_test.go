@@ -1828,7 +1828,7 @@ func TestReaderReadCompactedMessage(t *testing.T) {
 	}
 
 	// kafka 2.0.1 is extra slow
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*120)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*240)
 	defer cancel()
 	for {
 		success := func() bool {
@@ -1965,6 +1965,16 @@ func createTopicWithCompaction(t *testing.T, topic string, partitions int) {
 			{
 				ConfigName:  "segment.bytes",
 				ConfigValue: "200",
+			},
+			{
+				// Make the log cleaner pick the topic up as soon as possible
+				// so compaction doesn't depend on CI broker load.
+				ConfigName:  "min.cleanable.dirty.ratio",
+				ConfigValue: "0.01",
+			},
+			{
+				ConfigName:  "segment.ms",
+				ConfigValue: "100",
 			},
 		},
 	})
