@@ -954,8 +954,11 @@ func testReaderConsumerGroupVerifyPeriodicOffsetCommitter(t *testing.T, ctx cont
 	if err := r.CommitMessages(ctx, m); err != nil {
 		t.Errorf("bad commit message: %v", err)
 	}
-	if elapsed := time.Since(started); elapsed > 10*time.Millisecond {
-		t.Errorf("background commits should happen nearly instantly")
+	// CommitMessages must return without waiting for the periodic flush, so it
+	// should take far less than the commit interval. A fixed 10ms bound was too
+	// tight for loaded CI runners (and -race), so scale it to the interval.
+	if elapsed := time.Since(started); elapsed > r.config.CommitInterval/2 {
+		t.Errorf("background commits should happen nearly instantly, took %v (commit interval %v)", elapsed, r.config.CommitInterval)
 	}
 
 	// wait for committer to pick up the commits
