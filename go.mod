@@ -2,7 +2,6 @@ module github.com/segmentio/kafka-go
 
 go 1.26.0
 
-toolchain go1.26.11
 
 require (
 	github.com/klauspost/compress v1.18.7
