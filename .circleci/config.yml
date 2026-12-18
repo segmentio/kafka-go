@@ -23,7 +23,7 @@ jobs:
       # TODO: Figure out why these are happening and fix them (they don't appear to be new).
       KAFKA_SKIP_NETTEST: "1"
     docker:
-    - image: cimg/go:1.26.11
+    - image: cimg/go:1.26.12
     - image: bitnamilegacy/zookeeper:latest
       environment:
         ALLOW_ANONYMOUS_LOGIN: 'yes'
@@ -88,7 +88,7 @@ jobs:
       # TODO: Figure out why these are happening and fix them (they don't appear to be new).
       KAFKA_SKIP_NETTEST: "1"
     docker:
-    - image: cimg/go:1.26.11
+    - image: cimg/go:1.26.12
     - image: bitnamilegacy/zookeeper:latest
       environment:
         ALLOW_ANONYMOUS_LOGIN: 'yes'
@@ -113,7 +113,7 @@ jobs:
       # TODO: Figure out why these are happening and fix them (they don't appear to be new).
       KAFKA_SKIP_NETTEST: "1"
     docker:
-    - image: cimg/go:1.26.11
+    - image: cimg/go:1.26.12
     - image: bitnamilegacy/zookeeper:latest
       environment:
         ALLOW_ANONYMOUS_LOGIN: 'yes'
@@ -143,7 +143,7 @@ jobs:
   #     # TODO: Figure out why these are happening and fix them (they don't appear to be new).
   #     KAFKA_SKIP_NETTEST: "1"
   #   docker:
-  #   - image: cimg/go:1.26.11
+  #   - image: cimg/go:1.26.12
   #   - image: bitnamilegacy/kafka:4.0.0
   #     ports:
   #       - 9092:9092
