@@ -1479,17 +1479,24 @@ func (c *Conn) ApiVersions() ([]ApiVersion, error) {
 	if size, err = readInt32(&c.rbuf, size, &arrSize); err != nil {
 		return nil, err
 	}
-	r := make([]ApiVersion, arrSize)
-	for i := 0; i < int(arrSize); i++ {
-		if size, err = readInt16(&c.rbuf, size, &r[i].ApiKey); err != nil {
+	// The array length comes straight off the wire: a negative value (null
+	// array) must not reach make, and the allocation is capped by what the
+	// remaining response bytes can hold (6 bytes per entry) so a bogus length
+	// fails with a short read instead of a huge allocation.
+	n := max(int(arrSize), 0)
+	r := make([]ApiVersion, 0, min(n, max(size, 0)/6))
+	for i := 0; i < n; i++ {
+		var v ApiVersion
+		if size, err = readInt16(&c.rbuf, size, &v.ApiKey); err != nil {
 			return nil, err
 		}
-		if size, err = readInt16(&c.rbuf, size, &r[i].MinVersion); err != nil {
+		if size, err = readInt16(&c.rbuf, size, &v.MinVersion); err != nil {
 			return nil, err
 		}
-		if size, err = readInt16(&c.rbuf, size, &r[i].MaxVersion); err != nil {
+		if size, err = readInt16(&c.rbuf, size, &v.MaxVersion); err != nil {
 			return nil, err
 		}
+		r = append(r, v)
 	}
 
 	if errorCode != 0 {
