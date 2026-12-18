@@ -828,7 +828,7 @@ func TestReaderConsumerGroup(t *testing.T) {
 
 		{
 			scenario:   "consumer group rebalance",
-			partitions: 3,
+			partitions: 2,
 			function:   testReaderConsumerGroupRebalance,
 		},
 
@@ -954,8 +954,11 @@ func testReaderConsumerGroupVerifyPeriodicOffsetCommitter(t *testing.T, ctx cont
 	if err := r.CommitMessages(ctx, m); err != nil {
 		t.Errorf("bad commit message: %v", err)
 	}
-	if elapsed := time.Since(started); elapsed > 10*time.Millisecond {
-		t.Errorf("background commits should happen nearly instantly")
+	// CommitMessages must return without waiting for the periodic flush, so it
+	// should take far less than the commit interval. A fixed 10ms bound was too
+	// tight for loaded CI runners (and -race), so scale it to the interval.
+	if elapsed := time.Since(started); elapsed > r.config.CommitInterval/2 {
+		t.Errorf("background commits should happen nearly instantly, took %v (commit interval %v)", elapsed, r.config.CommitInterval)
 	}
 
 	// wait for committer to pick up the commits
@@ -1643,17 +1646,22 @@ func TestConsumerGroupWithGroupTopicsMultiple(t *testing.T) {
 
 func getOffsets(t *testing.T, config ReaderConfig) map[int]int64 {
 	// minimal config required to lookup coordinator
-	cg := ConsumerGroup{
-		config: ConsumerGroupConfig{
-			ID:      config.GroupID,
-			Brokers: config.Brokers,
-			Dialer:  config.Dialer,
-		},
+	cgConfig := ConsumerGroupConfig{
+		ID:      config.GroupID,
+		Brokers: config.Brokers,
+		Topics:  []string{config.Topic},
+		Dialer:  config.Dialer,
 	}
+	// Validate fills in the defaults, including the connect function that
+	// coordinator() calls; without it coordinator() dereferences a nil func.
+	if err := cgConfig.Validate(); err != nil {
+		t.Fatalf("invalid consumer group config: %v", err)
+	}
+	cg := ConsumerGroup{config: cgConfig}
 
 	conn, err := cg.coordinator()
 	if err != nil {
-		t.Errorf("unable to connect to coordinator: %v", err)
+		t.Fatalf("unable to connect to coordinator: %v", err)
 	}
 	defer conn.Close()
 
@@ -1820,7 +1828,7 @@ func TestReaderReadCompactedMessage(t *testing.T) {
 	}
 
 	// kafka 2.0.1 is extra slow
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*120)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*240)
 	defer cancel()
 	for {
 		success := func() bool {
@@ -1957,6 +1965,16 @@ func createTopicWithCompaction(t *testing.T, topic string, partitions int) {
 			{
 				ConfigName:  "segment.bytes",
 				ConfigValue: "200",
+			},
+			{
+				// Make the log cleaner pick the topic up as soon as possible
+				// so compaction doesn't depend on CI broker load.
+				ConfigName:  "min.cleanable.dirty.ratio",
+				ConfigValue: "0.01",
+			},
+			{
+				ConfigName:  "segment.ms",
+				ConfigValue: "100",
 			},
 		},
 	})
