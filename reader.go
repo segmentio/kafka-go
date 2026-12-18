@@ -1522,6 +1522,9 @@ func (r *reader) read(ctx context.Context, offset int64, conn *Conn) (int64, err
 		r.stats.bytes.observe(n)
 
 		if err = r.sendMessage(ctx, msg, highWaterMark); err != nil {
+			// Cancellation retires this connection. Don't wait for unread
+			// bytes from the broker while Close releases the batch lock.
+			conn.SetReadDeadline(time.Now())
 			batch.Close()
 			break
 		}
