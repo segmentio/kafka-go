@@ -529,6 +529,17 @@ _Note: in versions prior to 0.4 programs had to import compression packages to
 install codecs and support reading compressed messages from kafka. This is no
 longer the case and import of the compression packages are now no-ops._
 
+For Zstandard compression (`Compression: kafka.Zstd`), configure the write-side
+window before creating or using writers. A smaller window can reduce encoder
+memory but may compress less effectively. The zero value keeps the default.
+
+```go
+import "github.com/segmentio/kafka-go/compress"
+
+// Set once at startup, before the codec is used.
+compress.ZstdCodec.WindowSize = 1 << 20 // 1 MiB
+```
+
 ## TLS Support
 
 For a bare bones Conn type or in the Reader/Writer configs you can specify a dialer option for TLS support. If the TLS field is nil, it will not connect with TLS.
