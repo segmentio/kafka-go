@@ -138,6 +138,30 @@ func TestControlRecord(t *testing.T) {
 	}
 }
 
+type countingBytes struct {
+	Bytes
+	closes int
+}
+
+func (b *countingBytes) Close() error {
+	b.closes++
+	return b.Bytes.Close()
+}
+
+func TestControlBatchClosesRecordOnce(t *testing.T) {
+	record := ControlRecord{Type: 1, Data: []byte{0, 0, 0, 0, 0, 4}}
+	key := &countingBytes{Bytes: record.Key()}
+	value := &countingBytes{Bytes: record.Value()}
+	batch := ControlBatch{Records: NewRecordReader(Record{Key: key, Value: value})}
+
+	if _, err := batch.ReadControlRecord(); err != nil {
+		t.Fatal(err)
+	}
+	if key.closes != 1 || value.closes != 1 {
+		t.Errorf("expected one close each, got key=%d value=%d", key.closes, value.closes)
+	}
+}
+
 func assertRecords(t *testing.T, r1, r2 RecordReader) {
 	t.Helper()
 
