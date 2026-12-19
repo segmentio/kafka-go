@@ -265,12 +265,6 @@ func (c *ControlBatch) ReadControlRecord() (*ControlRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Key != nil {
-		defer r.Key.Close()
-	}
-	if r.Value != nil {
-		defer r.Value.Close()
-	}
 	return ReadControlRecord(r)
 }
 
