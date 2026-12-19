@@ -1540,6 +1540,11 @@ func (r *reader) read(ctx context.Context, offset int64, conn *Conn) (int64, err
 	r.stats.readTime.observeDuration(t2.Sub(t1))
 	r.stats.fetchSize.observe(size)
 	r.stats.fetchBytes.observe(bytes)
+
+	// Release the batch lock and clear the deadline before waiting.
+	if batch.noTopics && !sleep(ctx, batch.Throttle()) {
+		return offset, ctx.Err()
+	}
 	return offset, err
 }
 

@@ -24,6 +24,7 @@ type Batch struct {
 	msgs          *messageSetReader
 	deadline      time.Time
 	throttle      time.Duration
+	noTopics      bool
 	topic         string
 	partition     int
 	offset        int64
@@ -242,6 +243,10 @@ func (batch *Batch) readMessage(
 ) (offset int64, timestamp int64, headers []Header, err error) {
 	if err = batch.err; err != nil {
 		return
+	}
+
+	if batch.noTopics {
+		return 0, 0, nil, io.EOF
 	}
 
 	var lastOffset int64
