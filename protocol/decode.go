@@ -149,6 +149,13 @@ func (d *decoder) discard(n int) {
 }
 
 func (d *decoder) read(n int) []byte {
+	// Length-prefixed payloads are controlled by the peer. Reject invalid
+	// lengths before allocating, including negative values from conversions.
+	if n < 0 || n > d.remain {
+		d.setError(io.ErrUnexpectedEOF)
+		return nil
+	}
+
 	b := make([]byte, n)
 	n, err := io.ReadFull(d, b)
 	b = b[:n]
