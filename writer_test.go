@@ -15,6 +15,48 @@ import (
 	"github.com/segmentio/kafka-go/sasl/plain"
 )
 
+// TestWriterClosesLatePartitionWriters exercises Close racing with an in-flight
+// WriteMessages call that has not registered its partition worker yet.
+func TestWriterClosesLatePartitionWriters(t *testing.T) {
+	w := &Writer{Async: true}
+	if !w.enter() {
+		t.Fatal("failed to enter writer")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- w.Close() }()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		w.mutex.Lock()
+		closed := w.closed
+		w.mutex.Unlock()
+		if closed {
+			break
+		}
+		if time.Now().After(deadline) {
+			w.leave()
+			t.Fatal("Close did not mark the writer closed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// The in-flight call now registers a partition worker after Close has
+	// already finished walking the map. No broker is needed for this ordering.
+	key := topicPartition{topic: "test", partition: 0}
+	w.batchMessages(nil, map[topicPartition][]int32{key: nil})
+	w.leave()
+
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked on a worker registered after shutdown")
+	}
+}
+
 func TestBatchQueue(t *testing.T) {
 	tests := []struct {
 		scenario string
