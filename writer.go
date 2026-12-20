@@ -721,6 +721,17 @@ func (w *Writer) batchMessages(messages []Message, assignments map[topicPartitio
 		}
 	}
 
+	// Close may have already walked the partition writers while this
+	// WriteMessages call was resolving metadata outside w.mutex.
+	// Close any writers registered after that point so their workers do
+	// not wait forever on an empty batch queue.
+	if w.closed {
+		for key, writer := range w.writers {
+			writer.close()
+			delete(w.writers, key)
+		}
+	}
+
 	return batches
 }
 
