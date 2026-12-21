@@ -213,3 +213,56 @@ func BenchmarkReadVarInt(b *testing.B) {
 		rb.Reset(b2)
 	}
 }
+
+func TestReadFetchResponseHeaderEmptyTopics(t *testing.T) {
+	// A throttled fetch may return a positive throttle time and zero
+	// topics. All header versions must accept that as an empty batch
+	// (unknown watermark, nothing remaining) instead of an error.
+	tests := []struct {
+		name string
+		body []byte
+		read func(*bufio.Reader, int) (int32, int64, int, error)
+	}{
+		{
+			name: "v2",
+			body: []byte{0, 0, 0, 100, 0, 0, 0, 0},
+			read: readFetchResponseHeaderV2,
+		},
+		{
+			name: "v5",
+			body: []byte{0, 0, 0, 100, 0, 0, 0, 0},
+			read: readFetchResponseHeaderV5,
+		},
+		{
+			name: "v10",
+			body: []byte{0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+			read: readFetchResponseHeaderV10,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := bufio.NewReader(bytes.NewReader(test.body))
+			throttle, watermark, remain, err := test.read(r, len(test.body))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if throttle != 100 {
+				t.Errorf("expected throttle 100, got %d", throttle)
+			}
+			if watermark != -1 {
+				t.Errorf("expected unknown watermark -1, got %d", watermark)
+			}
+			if remain != 0 {
+				t.Errorf("expected 0 bytes remaining, got %d", remain)
+			}
+		})
+	}
+}
+
+func TestReadFetchResponseHeaderEmptyTopicsTrailingBytes(t *testing.T) {
+	body := []byte{0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+	r := bufio.NewReader(bytes.NewReader(body))
+	if _, _, _, err := readFetchResponseHeaderV10(r, len(body)); err == nil {
+		t.Fatal("expected an error for trailing bytes after an empty topic list")
+	}
+}

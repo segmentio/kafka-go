@@ -863,7 +863,14 @@ func (c *Conn) ReadBatchWith(cfg ReadBatchConfig) *Batch {
 
 	var msgs *messageSetReader
 	if err == nil {
-		if highWaterMark == offset {
+		if highWaterMark < 0 {
+			// The broker returned no topics (e.g. it throttled the
+			// request), so the watermark is unknown. Report the
+			// requested offset and an empty batch; the throttle
+			// duration is still available via Batch.Throttle.
+			highWaterMark = offset
+			msgs = &messageSetReader{empty: true}
+		} else if highWaterMark == offset || remain == 0 {
 			msgs = &messageSetReader{empty: true}
 		} else {
 			msgs, err = newMessageSetReader(&c.rbuf, remain)

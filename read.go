@@ -321,6 +321,20 @@ func readFetchResponseHeaderV2(r *bufio.Reader, size int) (throttle int32, water
 		return
 	}
 
+	// A broker that throttles the request may return a successful response
+	// with a positive throttle time and no topics at all. That is an empty
+	// batch, not a protocol error: returning an error here would make the
+	// reader reconnect (and re-authenticate) on every throttled fetch.
+	// The watermark is unknown in this case, reported as -1.
+	if n == 0 {
+		if remain != 0 {
+			err = fmt.Errorf("fetch response with no topics has %d unexpected trailing bytes", remain)
+			return
+		}
+		watermark = -1
+		return
+	}
+
 	// This error should never trigger, unless there's a bug in the kafka client
 	// or server.
 	if n != 1 {
@@ -387,6 +401,20 @@ func readFetchResponseHeaderV5(r *bufio.Reader, size int) (throttle int32, water
 	}
 
 	if remain, err = readInt32(r, remain, &n); err != nil {
+		return
+	}
+
+	// A broker that throttles the request may return a successful response
+	// with a positive throttle time and no topics at all. That is an empty
+	// batch, not a protocol error: returning an error here would make the
+	// reader reconnect (and re-authenticate) on every throttled fetch.
+	// The watermark is unknown in this case, reported as -1.
+	if n == 0 {
+		if remain != 0 {
+			err = fmt.Errorf("fetch response with no topics has %d unexpected trailing bytes", remain)
+			return
+		}
+		watermark = -1
 		return
 	}
 
@@ -491,6 +519,20 @@ func readFetchResponseHeaderV10(r *bufio.Reader, size int) (throttle int32, wate
 	}
 
 	if remain, err = readInt32(r, remain, &n); err != nil {
+		return
+	}
+
+	// A broker that throttles the request may return a successful response
+	// with a positive throttle time and no topics at all. That is an empty
+	// batch, not a protocol error: returning an error here would make the
+	// reader reconnect (and re-authenticate) on every throttled fetch.
+	// The watermark is unknown in this case, reported as -1.
+	if n == 0 {
+		if remain != 0 {
+			err = fmt.Errorf("fetch response with no topics has %d unexpected trailing bytes", remain)
+			return
+		}
+		watermark = -1
 		return
 	}
 
