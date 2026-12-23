@@ -1479,6 +1479,13 @@ func (c *Conn) ApiVersions() ([]ApiVersion, error) {
 	if size, err = readInt32(&c.rbuf, size, &arrSize); err != nil {
 		return nil, err
 	}
+	// Each ApiVersion entry is 3 x int16 (6 bytes) on the wire; reject a
+	// declared count that is negative or that could not possibly fit in
+	// the bytes remaining in this response, rather than trusting it
+	// directly as a slice length.
+	if arrSize < 0 || int(arrSize) > size/6 {
+		return nil, fmt.Errorf("invalid ApiVersions array size: %d", arrSize)
+	}
 	r := make([]ApiVersion, arrSize)
 	for i := 0; i < int(arrSize); i++ {
 		if size, err = readInt16(&c.rbuf, size, &r[i].ApiKey); err != nil {

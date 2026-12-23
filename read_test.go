@@ -82,6 +82,21 @@ func TestReadStringArray(t *testing.T) {
 	}
 }
 
+// readSlice must reject a declared element count that is larger than the
+// bytes actually remaining in the message, instead of allocating a slice
+// sized directly from an untrusted, attacker/broker-controlled value.
+func TestReadSliceRejectsOversizedLength(t *testing.T) {
+	buf := new(bytes.Buffer)
+	w := &writeBuffer{w: buf}
+	w.writeInt32(2000000000) // declared element count, no element data follows
+
+	var dst []int32
+	_, err := read(bufio.NewReader(buf), buf.Len(), &dst)
+	if err == nil {
+		t.Fatal("expected an error for an oversized declared slice length, got nil")
+	}
+}
+
 func TestReadMapStringInt32(t *testing.T) {
 	testCases := map[string]struct {
 		Data map[string][]int32
