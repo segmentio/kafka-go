@@ -109,6 +109,13 @@ func (d *decoder) decodeCompactBytes(v value) {
 func (d *decoder) decodeArray(v value, elemType reflect.Type, decodeElem decodeFunc) {
 	if n := d.readInt32(); n < 0 {
 		v.setArray(array{})
+	} else if int(n) > d.remain {
+		// A declared element count larger than the bytes left in this
+		// message cannot be legitimate (every element needs at least
+		// one byte on the wire); reject it instead of allocating a
+		// backing array sized directly from untrusted input.
+		d.setError(fmt.Errorf("invalid array length %d exceeds %d remaining bytes", n, d.remain))
+		v.setArray(array{})
 	} else {
 		a := makeArray(elemType, int(n))
 		for i := 0; i < int(n) && d.remain > 0; i++ {
@@ -120,6 +127,9 @@ func (d *decoder) decodeArray(v value, elemType reflect.Type, decodeElem decodeF
 
 func (d *decoder) decodeCompactArray(v value, elemType reflect.Type, decodeElem decodeFunc) {
 	if n := d.readUnsignedVarInt(); n < 1 {
+		v.setArray(array{})
+	} else if int(n-1) > d.remain {
+		d.setError(fmt.Errorf("invalid compact array length %d exceeds %d remaining bytes", n-1, d.remain))
 		v.setArray(array{})
 	} else {
 		a := makeArray(elemType, int(n-1))

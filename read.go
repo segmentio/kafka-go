@@ -291,6 +291,12 @@ func readSlice(r *bufio.Reader, sz int, v reflect.Value) (int, error) {
 
 	if n := int(len); n < 0 {
 		v.Set(reflect.Zero(v.Type()))
+	} else if n > sz {
+		// Every element needs at least one byte on the wire, so a
+		// declared length larger than the bytes remaining in this
+		// message cannot be legitimate; reject it instead of
+		// allocating a slice sized directly from untrusted input.
+		return sz, fmt.Errorf("invalid array length %d exceeds %d remaining bytes", n, sz)
 	} else {
 		v.Set(reflect.MakeSlice(v.Type(), n, n))
 
