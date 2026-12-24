@@ -983,11 +983,11 @@ func (g *connGroup) grabConnOrConnect(ctx context.Context) (*conn, error) {
 	rslv := g.pool.resolver
 	addr := g.addr
 	var c *conn
+	var resolved []net.Addr
 
 	if rslv == nil {
 		c = g.grabConn()
 	} else {
-		var err error
 		broker := g.broker
 
 		if broker.ID < 0 {
@@ -1007,6 +1007,7 @@ func (g *connGroup) grabConnOrConnect(ctx context.Context) (*conn, error) {
 		for _, ipAddr := range ipAddrs {
 			network := addr.Network()
 			address := net.JoinHostPort(ipAddr.String(), strconv.Itoa(broker.Port))
+			resolved = append(resolved, &networkAddress{network: network, address: address})
 
 			if c = g.grabConnTo(network, address); c != nil {
 				break
@@ -1017,9 +1018,13 @@ func (g *connGroup) grabConnOrConnect(ctx context.Context) (*conn, error) {
 	if c == nil {
 		connChan := make(chan *conn)
 		errChan := make(chan error)
+		dialAddr := addr
+		if len(resolved) > 0 {
+			dialAddr = multiAddr(resolved)
+		}
 
 		go func() {
-			c, err := g.connect(ctx, addr)
+			c, err := g.connect(ctx, dialAddr)
 			if err != nil {
 				select {
 				case errChan <- err:

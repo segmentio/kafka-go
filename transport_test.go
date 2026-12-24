@@ -304,3 +304,47 @@ func TestIssue806(t *testing.T) {
 		t.Fatalf("expected a meta.Response but got %T", r)
 	}
 }
+
+type staticBrokerResolver []net.IPAddr
+
+func (r staticBrokerResolver) LookupBrokerIPAddr(context.Context, Broker) ([]net.IPAddr, error) {
+	return r, nil
+}
+
+func TestTransportResolverOnInitialConnection(t *testing.T) {
+	const brokerAddress = "broker.example:9092"
+
+	var dialed []string
+	g := &connGroup{
+		addr:   &networkAddress{network: "tcp", address: brokerAddress},
+		broker: Broker{ID: -1},
+		pool: &connPool{
+			dialTimeout: time.Second,
+			resolver: staticBrokerResolver{
+				{IP: net.ParseIP("127.0.0.1")},
+				{IP: net.ParseIP("127.0.0.2")},
+			},
+			dial: func(_ context.Context, network, address string) (net.Conn, error) {
+				dialed = append(dialed, network+"://"+address)
+				return nil, errors.New("dial stopped")
+			},
+		},
+	}
+
+	if _, err := g.grabConnOrConnect(context.Background()); err == nil {
+		t.Fatal("expected connection attempt to fail")
+	}
+
+	got := make(map[string]bool, len(dialed))
+	for _, address := range dialed {
+		got[address] = true
+	}
+	for _, want := range []string{"tcp://127.0.0.1:9092", "tcp://127.0.0.2:9092"} {
+		if !got[want] {
+			t.Errorf("resolver address %q was not dialed; dialed addresses: %v", want, dialed)
+		}
+	}
+	if got["tcp://"+brokerAddress] {
+		t.Errorf("unresolved broker address was dialed: %v", dialed)
+	}
+}
