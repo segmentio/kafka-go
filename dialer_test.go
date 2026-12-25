@@ -12,6 +12,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/segmentio/kafka-go/sasl/plain"
 )
 
 func TestDialer(t *testing.T) {
@@ -300,6 +302,76 @@ func TestDialerConnectTLSHonorsContext(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("expected err to be %v; got %v", context.DeadlineExceeded, err)
 		t.FailNow()
+	}
+}
+
+func TestDialerSASLHonorsContextAndTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = io.Copy(io.Discard, conn)
+			}()
+		}
+	}()
+
+	tests := []struct {
+		scenario    string
+		ctxTimeout  time.Duration
+		ctxCancel   bool
+		dialTimeout time.Duration
+	}{
+		{scenario: "context deadline", ctxTimeout: 100 * time.Millisecond},
+		{scenario: "context cancellation", ctxCancel: true},
+		{scenario: "dialer timeout", dialTimeout: 100 * time.Millisecond},
+	}
+
+	for _, test := range tests {
+		t.Run(test.scenario, func(t *testing.T) {
+			ctx := context.Background()
+			wantErr := context.DeadlineExceeded
+			if test.ctxTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.ctxTimeout)
+				defer cancel()
+			}
+			if test.ctxCancel {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				time.AfterFunc(100*time.Millisecond, cancel)
+				defer cancel()
+				wantErr = context.Canceled
+			}
+
+			d := &Dialer{
+				Timeout: test.dialTimeout,
+				SASLMechanism: plain.Mechanism{
+					Username: "user",
+					Password: "secret",
+				},
+			}
+
+			start := time.Now()
+			conn, err := d.DialContext(ctx, "tcp", ln.Addr().String())
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("expected %v, got %v", wantErr, err)
+			}
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Fatalf("DialContext took %s to honor timeout", elapsed)
+			}
+		})
 	}
 }
 
