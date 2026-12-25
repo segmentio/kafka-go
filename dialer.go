@@ -291,8 +291,20 @@ func (d *Dialer) connect(ctx context.Context, network, address string, connCfg C
 			Host: host,
 			Port: port,
 		}
-		if err := d.authenticateSASL(sasl.WithMetadata(ctx, metadata), conn); err != nil {
+		// authenticateSASL performs blocking network I/O, so close the
+		// connection when the context ends to unblock it. Otherwise a
+		// broker that never answers the SASL handshake would keep
+		// DialContext blocked past its context deadline or Timeout.
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		err = d.authenticateSASL(sasl.WithMetadata(ctx, metadata), conn)
+		if !stop() && err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
 			_ = conn.Close()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				err = ctxErr
+			}
 			return nil, fmt.Errorf("could not successfully authenticate to %s:%d with SASL: %w", host, port, err)
 		}
 	}
