@@ -157,7 +157,7 @@ func (r *Response) Merge(requests []protocol.Message, results []interface{}) (pr
 					partitions = append(partitions, ResponsePartition{
 						Partition:   p.Partition,
 						ErrorCode:   -1, // UNKNOWN, can we do better?
-						Timestamp:   -1,
+						Timestamp:   p.Timestamp,
 						Offset:      -1,
 						LeaderEpoch: -1,
 					})
