@@ -1215,7 +1215,13 @@ func (c *Conn) writeCompressedMessages(codec CompressionCodec, msgs ...Message) 
 			}
 		},
 		func(deadline time.Time, size int) error {
-			return expectZeroSize(readArrayWith(&c.rbuf, size, func(r *bufio.Reader, size int) (int, error) {
+			// The partition error is recorded instead of being returned from
+			// the reading callbacks so the rest of the response, including
+			// the trailing throttle time, is still consumed. The connection
+			// stays open on Kafka errors, and leaving bytes unread here would
+			// desynchronize the stream for the next operation.
+			var partitionErr error
+			err := expectZeroSize(readArrayWith(&c.rbuf, size, func(r *bufio.Reader, size int) (int, error) {
 				// Skip the topic, we've produced the message to only one topic,
 				// no need to waste resources loading it in memory.
 				size, err := discardString(r, size)
@@ -1231,9 +1237,9 @@ func (c *Conn) writeCompressedMessages(codec CompressionCodec, msgs ...Message) 
 						var p produceResponsePartitionV7
 						size, err := p.readFrom(r, size)
 						if err == nil && p.ErrorCode != 0 {
-							err = Error(p.ErrorCode)
+							partitionErr = Error(p.ErrorCode)
 						}
-						if err == nil {
+						if err == nil && p.ErrorCode == 0 {
 							partition = p.Partition
 							offset = p.Offset
 							appendTime = time.Unix(0, p.Timestamp*int64(time.Millisecond))
@@ -1243,9 +1249,9 @@ func (c *Conn) writeCompressedMessages(codec CompressionCodec, msgs ...Message) 
 						var p produceResponsePartitionV2
 						size, err := p.readFrom(r, size)
 						if err == nil && p.ErrorCode != 0 {
-							err = Error(p.ErrorCode)
+							partitionErr = Error(p.ErrorCode)
 						}
-						if err == nil {
+						if err == nil && p.ErrorCode == 0 {
 							partition = p.Partition
 							offset = p.Offset
 							appendTime = time.Unix(0, p.Timestamp*int64(time.Millisecond))
@@ -1262,6 +1268,10 @@ func (c *Conn) writeCompressedMessages(codec CompressionCodec, msgs ...Message) 
 				// since it's not interesting here.
 				return discardInt32(r, size)
 			}))
+			if err != nil {
+				return err
+			}
+			return partitionErr
 		},
 	)
 
