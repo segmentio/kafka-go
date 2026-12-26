@@ -570,33 +570,18 @@ r := kafka.NewReader(kafka.ReaderConfig{
 Direct Writer creation
 
 ```go
-w := kafka.Writer{
-    Addr: kafka.TCP("localhost:9092", "localhost:9093", "localhost:9094"), 
-    Topic:   "topic-A",
-    Balancer: &kafka.Hash{},
-    Transport: &kafka.Transport{
-        TLS: &tls.Config{},
-      },
-    }
-```
-
-Using `kafka.NewWriter`
-
-```go
-dialer := &kafka.Dialer{
-    Timeout:   10 * time.Second,
-    DualStack: true,
-    TLS:       &tls.Config{...tls config...},
+transport := &kafka.Transport{
+    TLS: &tls.Config{},
 }
 
-w := kafka.NewWriter(kafka.WriterConfig{
-	Brokers: []string{"localhost:9092", "localhost:9093", "localhost:9094"},
-	Topic:   "topic-A",
-	Balancer: &kafka.Hash{},
-	Dialer:   dialer,
-})
+w := kafka.Writer{
+    Addr: kafka.TCP("localhost:9092", "localhost:9093", "localhost:9094"), 
+    Topic: "topic-A",
+    Balancer: &kafka.Hash{},
+    Transport: transport,
+}
+defer w.Close()
 ```
-Note that `kafka.NewWriter` and `kafka.WriterConfig` are deprecated and will be removed in a future release.
 
 ## SASL Support
 
