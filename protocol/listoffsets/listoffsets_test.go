@@ -1,10 +1,13 @@
 package listoffsets_test
 
 import (
+	"io"
 	"testing"
 
+	"github.com/segmentio/kafka-go/protocol"
 	"github.com/segmentio/kafka-go/protocol/listoffsets"
 	"github.com/segmentio/kafka-go/protocol/prototest"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -101,4 +104,31 @@ func TestListOffsetsResponse(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestListOffsetsMergePartialFailure(t *testing.T) {
+	// Ask for both ends of the same partition. Only the first-offset request fails.
+	req := &listoffsets.Request{Topics: []listoffsets.RequestTopic{{
+		Topic: "events",
+		Partitions: []listoffsets.RequestPartition{
+			{Partition: 4, Timestamp: -2},
+			{Partition: 4, Timestamp: -1},
+		},
+	}}}
+	requests, merger, err := req.Split(protocol.Cluster{})
+	require.NoError(t, err)
+
+	last := &listoffsets.Response{Topics: []listoffsets.ResponseTopic{{
+		Topic:      "events",
+		Partitions: []listoffsets.ResponsePartition{{Partition: 4, Timestamp: -1, Offset: 73}},
+	}}}
+	merged, err := merger.Merge(requests, []interface{}{io.ErrUnexpectedEOF, last})
+	require.NoError(t, err)
+
+	topics := merged.(*listoffsets.Response).Topics
+	require.Len(t, topics, 1)
+	require.ElementsMatch(t, []listoffsets.ResponsePartition{
+		{Partition: 4, Timestamp: -2, ErrorCode: -1, Offset: -1, LeaderEpoch: -1},
+		{Partition: 4, Timestamp: -1, Offset: 73},
+	}, topics[0].Partitions)
 }
