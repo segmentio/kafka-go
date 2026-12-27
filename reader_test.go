@@ -672,6 +672,38 @@ func TestReaderSetOffsetWhenConsumerGroupsEnabled(t *testing.T) {
 	}
 }
 
+// Regression test for #1489: start must capture the reader generation
+// before spawning goroutines. Reading r.version inside the goroutine races
+// with the next start (via SetOffset or a rebalance) incrementing it under
+// r.mutex, and can tag messages from the old generation with the new
+// version, bypassing the FetchMessage version filter. Run with -race.
+func TestReaderStartCapturesVersionBeforeSpawning(t *testing.T) {
+	r := NewReader(ReaderConfig{
+		Brokers:        []string{"127.0.0.1:1"},
+		Topic:          "test-topic",
+		Partition:      0,
+		Dialer:         &Dialer{Timeout: 100 * time.Millisecond},
+		ReadBackoffMin: time.Millisecond,
+		ReadBackoffMax: time.Millisecond,
+	})
+	offsets := make(map[topicPartition]int64, 64)
+	for i := range 64 {
+		offsets[topicPartition{topic: "test-topic", partition: int32(i)}] = FirstOffset
+	}
+	for range 50 {
+		r.mutex.Lock()
+		r.start(offsets)
+		r.mutex.Unlock()
+	}
+	r.mutex.Lock()
+	r.cancel()
+	r.mutex.Unlock()
+	r.join.Wait()
+	if err := r.Close(); err != nil {
+		t.Fatalf("bad err: %v", err)
+	}
+}
+
 func TestReaderOffsetWhenConsumerGroupsEnabled(t *testing.T) {
 	r := &Reader{config: ReaderConfig{GroupID: "not-zero"}}
 	if offset := r.Offset(); offset != -1 {
