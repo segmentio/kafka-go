@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,9 @@ func TestDiscardN(t *testing.T) {
 				remain, err := discardN(r, sz, sz+1)
 				if !errors.Is(err, errShortRead) {
 					t.Errorf("Expected errShortRead, got %v", err)
+				}
+				if err == nil || !strings.Contains(err.Error(), "discarding") {
+					t.Errorf("Expected discard context in error, got %v", err)
 				}
 				if remain != 0 {
 					t.Errorf("Expected no remaining bytes, got %d", remain)

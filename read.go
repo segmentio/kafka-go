@@ -12,7 +12,7 @@ var errShortRead = errors.New("not enough bytes available to load the response")
 
 func peekRead(r *bufio.Reader, sz int, n int, f func([]byte)) (int, error) {
 	if n > sz {
-		return sz, errShortRead
+		return sz, fmt.Errorf("reading %d bytes with only %d remaining in the response: %w", n, sz, errShortRead)
 	}
 	b, err := r.Peek(n)
 	if err != nil {
@@ -69,14 +69,14 @@ func readVarInt(r *bufio.Reader, sz int, v *int64) (remain int, err error) {
 		n, _ := r.Discard(len(input))
 		sz -= n
 		if sz == 0 {
-			return 0, errShortRead
+			return 0, fmt.Errorf("reading varint with no bytes remaining in the response: %w", errShortRead)
 		}
 
 		// Fill the buffer: ask for one more byte, but in practice the reader
 		// will load way more from the underlying stream.
 		if _, err := r.Peek(1); err != nil {
 			if errors.Is(err, io.EOF) {
-				err = errShortRead
+				err = fmt.Errorf("reading varint with %d bytes remaining in the response: %w", sz, errShortRead)
 			}
 			return sz, err
 		}
@@ -108,7 +108,7 @@ func readStringWith(r *bufio.Reader, sz int, cb func(*bufio.Reader, int, int) (i
 
 	n := int(len)
 	if n > sz {
-		return sz, errShortRead
+		return sz, fmt.Errorf("reading string of length %d with only %d remaining in the response: %w", n, sz, errShortRead)
 	}
 
 	return cb(r, sz, n)
@@ -135,7 +135,7 @@ func readBytesWith(r *bufio.Reader, sz int, cb func(*bufio.Reader, int, int) (in
 	}
 
 	if n > sz {
-		return sz, errShortRead
+		return sz, fmt.Errorf("reading bytes of length %d with only %d remaining in the response: %w", n, sz, errShortRead)
 	}
 
 	return cb(r, sz, n)
@@ -145,6 +145,7 @@ func readNewBytes(r *bufio.Reader, sz int, n int) ([]byte, int, error) {
 	var err error
 	var b []byte
 	var shortRead bool
+	want, remain := n, sz
 
 	if n > 0 {
 		if sz < n {
@@ -158,7 +159,7 @@ func readNewBytes(r *bufio.Reader, sz int, n int) ([]byte, int, error) {
 		sz -= n
 
 		if err == nil && shortRead {
-			err = errShortRead
+			err = fmt.Errorf("reading %d bytes with only %d remaining in the response: %w", want, remain, errShortRead)
 		}
 	}
 

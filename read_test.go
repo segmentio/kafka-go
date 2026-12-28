@@ -7,6 +7,7 @@ import (
 	"io/ioutil"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +53,59 @@ func TestReadVarIntFailing(t *testing.T) {
 	_, err := readVarInt(rd, len(testCase), &v)
 	if !errors.Is(err, errShortRead) {
 		t.Errorf("Expected error while parsing var int: %v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "reading varint") {
+		t.Errorf("Expected varint context in error, got: %v", err)
+	}
+}
+
+func TestErrShortReadContext(t *testing.T) {
+	tests := []struct {
+		scenario string
+		read     func() error
+		context  string
+	}{
+		{
+			scenario: "fixed size value",
+			read: func() error {
+				var v int32
+				_, err := readInt32(bufio.NewReader(bytes.NewReader([]byte{0, 1})), 2, &v)
+				return err
+			},
+			context: "reading 4 bytes with only 2 remaining in the response",
+		},
+		{
+			scenario: "string",
+			read: func() error {
+				var v string
+				// Length prefix claims 10 bytes, only 2 remain.
+				_, err := readString(bufio.NewReader(bytes.NewReader([]byte{0, 10, 'h', 'i'})), 4, &v)
+				return err
+			},
+			context: "reading string of length 10 with only 2 remaining in the response",
+		},
+		{
+			scenario: "bytes",
+			read: func() error {
+				var v []byte
+				// Length prefix claims 10 bytes, only 2 remain.
+				_, err := readBytes(bufio.NewReader(bytes.NewReader([]byte{0, 0, 0, 10, 'h', 'i'})), 6, &v)
+				return err
+			},
+			context: "reading bytes of length 10 with only 2 remaining in the response",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.scenario, func(t *testing.T) {
+			err := test.read()
+			if !errors.Is(err, errShortRead) {
+				t.Errorf("expected errShortRead, got %v", err)
+			}
+			if err == nil || !strings.Contains(err.Error(), test.context) {
+				t.Errorf("expected context %q in error, got %v", test.context, err)
+			}
+		})
 	}
 }
 
@@ -163,6 +217,9 @@ func TestReadNewBytes(t *testing.T) {
 		}
 		if !errors.Is(err, errShortRead) {
 			t.Error("should have returned errShortRead")
+		}
+		if err == nil || !strings.Contains(err.Error(), "reading 4 bytes with only 3 remaining in the response") {
+			t.Errorf("should have returned context with errShortRead, got: %v", err)
 		}
 		b, err = r.Peek(0)
 		if len(b) > 0 {
