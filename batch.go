@@ -3,6 +3,7 @@ package kafka
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -157,7 +158,7 @@ func (batch *Batch) Read(b []byte) (int, error) {
 			// make sure there are enough bytes for the message value.  return
 			// errShortRead if the message is truncated.
 			if nbytes > size {
-				return size, errShortRead
+				return size, fmt.Errorf("reading message value of length %d with only %d remaining in the response: %w", nbytes, size, errShortRead)
 			}
 			n = nbytes // return value
 			if nbytes > cap(b) {

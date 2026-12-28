@@ -245,7 +245,7 @@ func (r *messageSetReader) readMessageV1(min int64, key readBytesFunc, val readB
 		r.markRead()
 		return
 	}
-	err = errShortRead
+	err = fmt.Errorf("reading message from message set: %w", errShortRead)
 	return
 }
 
@@ -262,7 +262,7 @@ func (r *messageSetReader) readMessageV2(_ int64, key readBytesFunc, val readByt
 		if codec != nil {
 			batchRemain := int(r.header.length - 49) // TODO: document this magic number
 			if batchRemain > r.remain {
-				err = errShortRead
+				err = fmt.Errorf("reading compressed record batch of length %d with only %d remaining in the response: %w", batchRemain, r.remain, errShortRead)
 				return
 			}
 			if batchRemain < 0 {

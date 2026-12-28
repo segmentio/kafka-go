@@ -231,7 +231,8 @@ func TestV1BatchOffsets(t *testing.T) {
 			// finally, verify no more bytes remain
 			require.EqualValues(t, 0, r.remain)
 			_, err = r.readMessageErr()
-			require.EqualError(t, err, errShortRead.Error())
+			require.ErrorIs(t, err, errShortRead)
+			require.Contains(t, err.Error(), "reading 8 bytes with only 0 remaining in the response")
 		})
 	}
 }
@@ -498,7 +499,11 @@ func TestMessageSetReader(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rh, err := newReaderHelper(t, tc.builder.bytes())
-			require.Equal(t, tc.err, err)
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err)
+			} else {
+				require.NoError(t, err)
+			}
 			if tc.err != nil {
 				return
 			}
@@ -529,7 +534,8 @@ func TestMessageSetReader(t *testing.T) {
 			require.Nil(t, rh.readerStack.parent)
 			// any further message is a short read
 			_, err = rh.readMessageErr()
-			require.EqualError(t, err, errShortRead.Error())
+			require.ErrorIs(t, err, errShortRead)
+			require.Contains(t, err.Error(), "reading 8 bytes with only 0 remaining in the response")
 		})
 	}
 
