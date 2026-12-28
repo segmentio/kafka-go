@@ -229,12 +229,12 @@ func TestReaderAssignTopicPartitions(t *testing.T) {
 					RangeGroupBalancer{},
 					RoundRobinGroupBalancer{},
 				}
-				assignments, err := cg.assignTopicPartitions(conn, tc.MembersFunc(v))
+				plan, err := cg.assignTopicPartitions(conn, tc.MembersFunc(v))
 				if err != nil {
 					t.Fatalf("bad err: %v", err)
 				}
-				if !reflect.DeepEqual(tc.Assignments, assignments) {
-					t.Errorf("expected %v; got %v", tc.Assignments, assignments)
+				if !reflect.DeepEqual(tc.Assignments, plan.assignments) {
+					t.Errorf("expected %v; got %v", tc.Assignments, plan.assignments)
 				}
 			})
 		}
@@ -681,6 +681,68 @@ func TestGenerationStartsFunctionAfterClosed(t *testing.T) {
 	case err := <-ch:
 		if !errors.Is(err, ErrGenerationEnded) {
 			t.Fatalf("expected %v but got %v", ErrGenerationEnded, err)
+		}
+	}
+}
+
+func TestConsumerGroupLeaderWatchesOtherMembersTopics(t *testing.T) {
+	watched := make(chan string, 2)
+	conn := mockCoordinator{
+		findCoordinatorFunc: func(findCoordinatorRequestV0) (findCoordinatorResponseV0, error) {
+			return findCoordinatorResponseV0{}, nil
+		},
+		joinGroupFunc: func(joinGroupRequest) (joinGroupResponse, error) {
+			return joinGroupResponse{
+				MemberID:      "leader",
+				LeaderID:      "leader",
+				GroupProtocol: "range",
+				Members: []joinGroupResponseMember{
+					{MemberID: "leader", MemberMetadata: groupMetadata{Topics: []string{"a"}}.bytes()},
+					{MemberID: "other", MemberMetadata: groupMetadata{Topics: []string{"b"}}.bytes()},
+				},
+			}, nil
+		},
+		readPartitionsFunc: func(topics ...string) ([]Partition, error) {
+			if len(topics) == 1 {
+				select {
+				case watched <- topics[0]:
+				default:
+				}
+			}
+			return []Partition{{Topic: "a"}, {Topic: "b"}}, nil
+		},
+		syncGroupFunc: func(syncGroupRequestV0) (syncGroupResponseV0, error) {
+			return syncGroupResponseV0{MemberAssignments: groupAssignment{Topics: map[string][]int32{"a": {0}}}.bytes()}, nil
+		},
+		offsetFetchFunc: func(offsetFetchRequestV1) (offsetFetchResponseV1, error) {
+			return offsetFetchResponseV1{}, nil
+		},
+	}
+	group, err := NewConsumerGroup(ConsumerGroupConfig{
+		ID:                     makeGroupID(),
+		Brokers:                []string{"mock"},
+		Topics:                 []string{"a"},
+		WatchPartitionChanges:  true,
+		PartitionWatchInterval: time.Hour,
+		connect:                func(*Dialer, ...string) (coordinator, error) { return conn, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer group.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := group.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"a": true, "b": true}
+	for len(want) > 0 {
+		select {
+		case topic := <-watched:
+			delete(want, topic)
+		case <-ctx.Done():
+			t.Fatalf("missing partition watchers for %v", want)
 		}
 	}
 }

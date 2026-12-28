@@ -102,8 +102,9 @@ type ConsumerGroupConfig struct {
 	// Default: 5s
 	PartitionWatchInterval time.Duration
 
-	// WatchForPartitionChanges is used to inform kafka-go that a consumer group should be
-	// polling the brokers and rebalancing if any partition changes happen to the topic.
+	// WatchPartitionChanges triggers a rebalance when a topic's partition count
+	// changes. The leader watches all topics subscribed to by the group.
+	// Other members watch only their own topics.
 	WatchPartitionChanges bool
 
 	// SessionTimeout optionally sets the length of time that may pass without a heartbeat
@@ -790,12 +791,12 @@ func (cg *ConsumerGroup) nextGeneration(memberID string) (string, error) {
 	defer conn.Close()
 
 	var generationID int32
-	var groupAssignments GroupMemberAssignments
+	var plan groupPlan
 	var assignments map[string][]int32
 
 	// join group.  this will join the group and prepare assignments if our
 	// consumer is elected leader.  it may also change or assign the member ID.
-	memberID, generationID, groupAssignments, err = cg.joinGroup(conn, memberID)
+	memberID, generationID, plan, err = cg.joinGroup(conn, memberID)
 	if err != nil {
 		cg.withErrorLogger(func(log Logger) {
 			log.Printf("Failed to join group %s: %v", cg.config.ID, err)
@@ -807,7 +808,7 @@ func (cg *ConsumerGroup) nextGeneration(memberID string) (string, error) {
 	})
 
 	// sync group
-	assignments, err = cg.syncGroup(conn, memberID, generationID, groupAssignments)
+	assignments, err = cg.syncGroup(conn, memberID, generationID, plan.assignments)
 	if err != nil {
 		cg.withErrorLogger(func(log Logger) {
 			log.Printf("Failed to sync group %s: %v", cg.config.ID, err)
@@ -844,7 +845,7 @@ func (cg *ConsumerGroup) nextGeneration(memberID string) (string, error) {
 	// complete.
 	gen.heartbeatLoop(cg.config.HeartbeatInterval)
 	if cg.config.WatchPartitionChanges {
-		for _, topic := range cg.config.Topics {
+		for _, topic := range plan.topics {
 			gen.partitionWatcher(cg.config.PartitionWatchInterval, topic)
 		}
 	}
@@ -920,9 +921,14 @@ func (cg *ConsumerGroup) coordinator() (coordinator, error) {
 	return cg.config.connect(cg.config.Dialer, address)
 }
 
+// The leader watches all subscribed topics used for assignment. Other members
+// only know their own subscriptions and have no group assignments to send.
+type groupPlan struct {
+	topics      []string
+	assignments GroupMemberAssignments
+}
+
 // joinGroup attempts to join the reader to the consumer group.
-// Returns GroupMemberAssignments is this Reader was selected as
-// the leader.  Otherwise, GroupMemberAssignments will be nil.
 //
 // Possible kafka error codes returned:
 //  * GroupLoadInProgress:
@@ -931,10 +937,10 @@ func (cg *ConsumerGroup) coordinator() (coordinator, error) {
 //  * InconsistentGroupProtocol:
 //  * InvalidSessionTimeout:
 //  * GroupAuthorizationFailed:
-func (cg *ConsumerGroup) joinGroup(conn coordinator, memberID string) (string, int32, GroupMemberAssignments, error) {
+func (cg *ConsumerGroup) joinGroup(conn coordinator, memberID string) (string, int32, groupPlan, error) {
 	request, err := cg.makeJoinGroupRequest(memberID)
 	if err != nil {
-		return "", 0, nil, err
+		return "", 0, groupPlan{}, err
 	}
 
 	response, err := conn.joinGroup(request)
@@ -942,7 +948,7 @@ func (cg *ConsumerGroup) joinGroup(conn coordinator, memberID string) (string, i
 		err = Error(response.ErrorCode)
 	}
 	if err != nil {
-		return "", 0, nil, err
+		return "", 0, groupPlan{}, err
 	}
 
 	memberID = response.MemberID
@@ -952,16 +958,15 @@ func (cg *ConsumerGroup) joinGroup(conn coordinator, memberID string) (string, i
 		l.Printf("joined group %s as member %s in generation %d", cg.config.ID, memberID, generationID)
 	})
 
-	var assignments GroupMemberAssignments
+	plan := groupPlan{topics: cg.config.Topics}
 	if iAmLeader := response.MemberID == response.LeaderID; iAmLeader {
-		v, err := cg.assignTopicPartitions(conn, response)
+		plan, err = cg.assignTopicPartitions(conn, response)
 		if err != nil {
-			return memberID, 0, nil, err
+			return memberID, 0, groupPlan{}, err
 		}
-		assignments = v
 
 		cg.withLogger(func(l Logger) {
-			for memberID, assignment := range assignments {
+			for memberID, assignment := range plan.assignments {
 				for topic, partitions := range assignment {
 					l.Printf("assigned member/topic/partitions %v/%v/%v", memberID, topic, partitions)
 				}
@@ -973,7 +978,7 @@ func (cg *ConsumerGroup) joinGroup(conn coordinator, memberID string) (string, i
 		l.Printf("joinGroup succeeded for response, %v.  generationID=%v, memberID=%v", cg.config.ID, response.GenerationID, response.MemberID)
 	})
 
-	return memberID, generationID, assignments, nil
+	return memberID, generationID, plan, nil
 }
 
 // makeJoinGroupRequestV1 handles the logic of constructing a joinGroup
@@ -1007,7 +1012,7 @@ func (cg *ConsumerGroup) makeJoinGroupRequest(memberID string) (joinGroupRequest
 
 // assignTopicPartitions uses the selected GroupBalancer to assign members to
 // their various partitions.
-func (cg *ConsumerGroup) assignTopicPartitions(conn coordinator, group joinGroupResponse) (GroupMemberAssignments, error) {
+func (cg *ConsumerGroup) assignTopicPartitions(conn coordinator, group joinGroupResponse) (groupPlan, error) {
 	cg.withLogger(func(l Logger) {
 		l.Printf("selected as leader for group, %s\n", cg.config.ID)
 	})
@@ -1017,12 +1022,12 @@ func (cg *ConsumerGroup) assignTopicPartitions(conn coordinator, group joinGroup
 		// NOTE : this shouldn't happen in practice...the broker should not
 		//        return successfully from joinGroup unless all members support
 		//        at least one common protocol.
-		return nil, fmt.Errorf("unable to find selected balancer, %v, for group, %v", group.GroupProtocol, cg.config.ID)
+		return groupPlan{}, fmt.Errorf("unable to find selected balancer, %v, for group, %v", group.GroupProtocol, cg.config.ID)
 	}
 
 	members, err := cg.makeMemberProtocolMetadata(group.Members)
 	if err != nil {
-		return nil, err
+		return groupPlan{}, err
 	}
 
 	topics := extractTopics(members)
@@ -1033,7 +1038,7 @@ func (cg *ConsumerGroup) assignTopicPartitions(conn coordinator, group joinGroup
 	// clients: java, python, and librdkafka.
 	// a topic watcher can trigger a rebalance when the topic comes into being.
 	if err != nil && !errors.Is(err, UnknownTopicOrPartition) {
-		return nil, err
+		return groupPlan{}, err
 	}
 
 	cg.withLogger(func(l Logger) {
@@ -1046,7 +1051,7 @@ func (cg *ConsumerGroup) assignTopicPartitions(conn coordinator, group joinGroup
 		}
 	})
 
-	return balancer.AssignGroups(members, partitions), nil
+	return groupPlan{topics: topics, assignments: balancer.AssignGroups(members, partitions)}, nil
 }
 
 // makeMemberProtocolMetadata maps encoded member metadata ([]byte) into []GroupMember.
