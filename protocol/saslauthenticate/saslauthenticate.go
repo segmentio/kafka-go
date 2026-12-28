@@ -2,10 +2,13 @@ package saslauthenticate
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 
 	"github.com/segmentio/kafka-go/protocol"
 )
+
+const maxSaslAuthResponseSize = 16 << 20 // 16 MiB
 
 func init() {
 	protocol.Register(&Request{}, &Response{})
@@ -42,6 +45,9 @@ func (r *Request) readResp(read io.Reader) (protocol.Message, error) {
 		return nil, err
 	}
 	respLen := int32(binary.BigEndian.Uint32(lenBuf[:]))
+	if respLen < 0 || respLen > maxSaslAuthResponseSize {
+		return nil, fmt.Errorf("invalid SASL authenticate response length: %d", respLen)
+	}
 	data := make([]byte, respLen)
 
 	if _, err := io.ReadFull(read, data[:]); err != nil {
