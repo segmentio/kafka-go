@@ -2,6 +2,7 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"testing"
@@ -45,7 +46,7 @@ func TestClientAddOffsetsToTxn(t *testing.T) {
 	}
 
 	if respc.Error != nil {
-		t.Fatal(err)
+		t.Fatal(respc.Error)
 	}
 
 	groupID := makeGroupID()
@@ -83,13 +84,24 @@ func TestClientAddOffsetsToTxn(t *testing.T) {
 	}
 
 	if respc.Error != nil {
-		t.Fatal(err)
+		t.Fatal(respc.Error)
 	}
 
-	ipResp, err := client.InitProducerID(ctx, &InitProducerIDRequest{
+	ipReq := &InitProducerIDRequest{
 		TransactionalID:      transactionalID,
 		TransactionTimeoutMs: 10000,
-	})
+	}
+	ipResp, err := client.InitProducerID(ctx, ipReq)
+	// A freshly elected coordinator can answer FindCoordinator before it
+	// finishes loading the transaction state. Retry only that setup error.
+	for err == nil && errors.Is(ipResp.Error, GroupLoadInProgress) {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+			ipResp, err = client.InitProducerID(ctx, ipReq)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +136,6 @@ func TestClientAddOffsetsToTxn(t *testing.T) {
 	}
 
 	if resp.Error != nil {
-		t.Fatal(err)
+		t.Fatal(resp.Error)
 	}
 }

@@ -670,6 +670,7 @@ func (p *connPool) grabClusterConn(ctx context.Context) (*conn, error) {
 
 func (p *connPool) sendRequest(ctx context.Context, req Request, state connPoolState) promise {
 	brokerID := int32(-1)
+	var lookup *findcoordinator.Request
 
 	switch m := req.(type) {
 	case protocol.BrokerMessage:
@@ -683,27 +684,24 @@ func (p *connPool) sendRequest(ctx context.Context, req Request, state connPoolS
 		brokerID = broker.ID
 
 	case protocol.GroupMessage:
-		// Some requests are supposed to be sent to a group coordinator,
-		// look up which broker is currently the coordinator for the group
-		// so we can get a connection to that broker.
-		//
-		// TODO: should we cache the coordinator info?
-		p := p.sendRequest(ctx, &findcoordinator.Request{Key: m.Group()}, state)
-		r, err := p.await(ctx)
-		if err != nil {
-			return reject(err)
-		}
-		brokerID = r.(*findcoordinator.Response).NodeID
+		lookup = &findcoordinator.Request{Key: m.Group()}
 	case protocol.TransactionalMessage:
-		p := p.sendRequest(ctx, &findcoordinator.Request{
+		lookup = &findcoordinator.Request{
 			Key:     m.Transaction(),
 			KeyType: int8(CoordinatorKeyTypeTransaction),
-		}, state)
-		r, err := p.await(ctx)
+		}
+	}
+
+	if lookup != nil {
+		r, err := p.sendRequest(ctx, lookup, state).await(ctx)
 		if err != nil {
 			return reject(err)
 		}
-		brokerID = r.(*findcoordinator.Response).NodeID
+		coordinator := r.(*findcoordinator.Response)
+		if err := makeError(coordinator.ErrorCode, coordinator.ErrorMessage); err != nil {
+			return reject(err)
+		}
+		brokerID = coordinator.NodeID
 	}
 
 	var c *conn

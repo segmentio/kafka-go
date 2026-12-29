@@ -10,7 +10,10 @@ import (
 
 	"github.com/segmentio/kafka-go/protocol"
 	"github.com/segmentio/kafka-go/protocol/createtopics"
+	"github.com/segmentio/kafka-go/protocol/endtxn"
+	"github.com/segmentio/kafka-go/protocol/findcoordinator"
 	meta "github.com/segmentio/kafka-go/protocol/metadata"
+	"github.com/segmentio/kafka-go/protocol/offsetcommit"
 )
 
 func TestIssue477(t *testing.T) {
@@ -302,5 +305,51 @@ func TestIssue806(t *testing.T) {
 	_, ok := r.(*meta.Response)
 	if !ok {
 		t.Fatalf("expected a meta.Response but got %T", r)
+	}
+}
+
+func TestSendRequestCoordinatorError(t *testing.T) {
+	for _, req := range []Request{
+		&offsetcommit.Request{GroupID: "group"},
+		&endtxn.Request{TransactionalID: "transaction"},
+	} {
+		t.Run(req.ApiKey().String(), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			// A failed lookup returns node -1. Keep a second connection available
+			// to detect an accidental fallback to an arbitrary cluster broker.
+			lookup := make(chan connRequest, 1)
+			fallback := make(chan connRequest, 1)
+			pool := &connPool{}
+			pool.ctrl = &connGroup{
+				pool: pool,
+				idleConns: []*conn{
+					{reqs: fallback},
+					{reqs: lookup},
+				},
+			}
+			go func() {
+				select {
+				case call := <-lookup:
+					call.res.resolve(&findcoordinator.Response{
+						NodeID:       -1,
+						ErrorCode:    int16(GroupCoordinatorNotAvailable),
+						ErrorMessage: "coordinator loading",
+					})
+				case <-ctx.Done():
+				}
+			}()
+
+			result := pool.sendRequest(ctx, req, connPoolState{})
+			select {
+			case call := <-fallback:
+				t.Fatalf("sent %T after failed coordinator lookup", call.req)
+			default:
+			}
+			if _, err := result.await(ctx); !errors.Is(err, GroupCoordinatorNotAvailable) {
+				t.Fatalf("expected coordinator error, got %v", err)
+			}
+		})
 	}
 }
