@@ -1,7 +1,8 @@
 package kafka
 
 import (
-	"sort"
+	"slices"
+	"strings"
 )
 
 // GroupMember describes a single participant in a consumer group.
@@ -41,14 +42,15 @@ type GroupBalancer interface {
 // RangeGroupBalancer groups consumers by partition
 //
 // Example: 5 partitions, 2 consumers
-// 		C0: [0, 1, 2]
-// 		C1: [3, 4]
+//
+//	C0: [0, 1]
+//	C1: [2, 3, 4]
 //
 // Example: 6 partitions, 3 consumers
-// 		C0: [0, 1]
-// 		C1: [2, 3]
-// 		C2: [4, 5]
 //
+//	C0: [0, 1]
+//	C1: [2, 3]
+//	C2: [4, 5]
 type RangeGroupBalancer struct{}
 
 func (r RangeGroupBalancer) ProtocolName() string {
@@ -60,13 +62,15 @@ func (r RangeGroupBalancer) UserData() ([]byte, error) {
 }
 
 func (r RangeGroupBalancer) AssignGroups(members []GroupMember, topicPartitions []Partition) GroupMemberAssignments {
-	groupAssignments := GroupMemberAssignments{}
+	groupAssignments := make(GroupMemberAssignments, len(members))
 	membersByTopic := findMembersByTopic(members)
+	idsByTopic := indexPartitionIDs(topicPartitions, membersByTopic)
 
 	for topic, members := range membersByTopic {
-		partitions := findPartitions(topic, topicPartitions)
-		partitionCount := len(partitions)
-		memberCount := len(members)
+		partitions := idsByTopic[topic]
+		// Widen before multiplying the member index by the partition count.
+		partitionCount := int64(len(partitions))
+		memberCount := int64(len(members))
 
 		for memberIndex, member := range members {
 			assignmentsByTopic, ok := groupAssignments[member.ID]
@@ -75,13 +79,11 @@ func (r RangeGroupBalancer) AssignGroups(members []GroupMember, topicPartitions 
 				groupAssignments[member.ID] = assignmentsByTopic
 			}
 
-			minIndex := memberIndex * partitionCount / memberCount
-			maxIndex := (memberIndex + 1) * partitionCount / memberCount
+			minIndex := int64(memberIndex) * partitionCount / memberCount
+			maxIndex := int64(memberIndex+1) * partitionCount / memberCount
 
-			for partitionIndex, partition := range partitions {
-				if partitionIndex >= minIndex && partitionIndex < maxIndex {
-					assignmentsByTopic[topic] = append(assignmentsByTopic[topic], partition)
-				}
+			if minIndex < maxIndex {
+				assignmentsByTopic[topic] = append(assignmentsByTopic[topic], partitions[minIndex:maxIndex]...)
 			}
 		}
 	}
@@ -89,17 +91,18 @@ func (r RangeGroupBalancer) AssignGroups(members []GroupMember, topicPartitions 
 	return groupAssignments
 }
 
-// RoundrobinGroupBalancer divides partitions evenly among consumers
+// RoundRobinGroupBalancer divides partitions evenly among consumers
 //
 // Example: 5 partitions, 2 consumers
-// 		C0: [0, 2, 4]
-// 		C1: [1, 3]
+//
+//	C0: [0, 2, 4]
+//	C1: [1, 3]
 //
 // Example: 6 partitions, 3 consumers
-// 		C0: [0, 3]
-// 		C1: [1, 4]
-// 		C2: [2, 5]
 //
+//	C0: [0, 3]
+//	C1: [1, 4]
+//	C2: [2, 5]
 type RoundRobinGroupBalancer struct{}
 
 func (r RoundRobinGroupBalancer) ProtocolName() string {
@@ -111,10 +114,12 @@ func (r RoundRobinGroupBalancer) UserData() ([]byte, error) {
 }
 
 func (r RoundRobinGroupBalancer) AssignGroups(members []GroupMember, topicPartitions []Partition) GroupMemberAssignments {
-	groupAssignments := GroupMemberAssignments{}
+	groupAssignments := make(GroupMemberAssignments, len(members))
 	membersByTopic := findMembersByTopic(members)
+	idsByTopic := indexPartitionIDs(topicPartitions, membersByTopic)
+
 	for topic, members := range membersByTopic {
-		partitionIDs := findPartitions(topic, topicPartitions)
+		partitionIDs := idsByTopic[topic]
 		memberCount := len(members)
 
 		for memberIndex, member := range members {
@@ -124,11 +129,17 @@ func (r RoundRobinGroupBalancer) AssignGroups(members []GroupMember, topicPartit
 				groupAssignments[member.ID] = assignmentsByTopic
 			}
 
-			for partitionIndex, partition := range partitionIDs {
-				if (partitionIndex % memberCount) == memberIndex {
-					assignmentsByTopic[topic] = append(assignmentsByTopic[topic], partition)
-				}
+			if memberIndex >= len(partitionIDs) {
+				continue
 			}
+
+			// Each member gets every memberCount-th ID, starting at its index.
+			count := 1 + (len(partitionIDs)-1-memberIndex)/memberCount
+			assigned := slices.Grow(assignmentsByTopic[topic], count)
+			for i := memberIndex; i < len(partitionIDs); i += memberCount {
+				assigned = append(assigned, partitionIDs[i])
+			}
+			assignmentsByTopic[topic] = assigned
 		}
 	}
 
@@ -285,13 +296,16 @@ func (r *RackAffinityGroupBalancer) assignTopic(members []GroupMember, partition
 	return assignments
 }
 
-// findPartitions extracts the partition ids associated with the topic from the
-// list of Partitions provided.
-func findPartitions(topic string, partitions []Partition) []int {
-	var ids []int
-	for _, partition := range partitions {
-		if partition.Topic == topic {
-			ids = append(ids, partition.ID)
+// indexPartitionIDs preserves the broker's partition order within each topic.
+func indexPartitionIDs(partitions []Partition, membersByTopic map[string][]GroupMember) map[string][]int {
+	ids := make(map[string][]int, len(membersByTopic))
+	for topic := range membersByTopic {
+		ids[topic] = make([]int, 0, len(partitions)/len(membersByTopic))
+	}
+	for i := range partitions {
+		p := &partitions[i]
+		if topicIDs, ok := ids[p.Topic]; ok {
+			ids[p.Topic] = append(topicIDs, p.ID)
 		}
 	}
 	return ids
@@ -319,8 +333,8 @@ func findMembersByTopic(members []GroupMember) map[string][]GroupMember {
 	// Even though the later is still round robin, the partitions are crossed
 	//
 	for _, members := range membersByTopic {
-		sort.Slice(members, func(i, j int) bool {
-			return members[i].ID < members[j].ID
+		slices.SortFunc(members, func(a, b GroupMember) int {
+			return strings.Compare(a.ID, b.ID)
 		})
 	}
 
