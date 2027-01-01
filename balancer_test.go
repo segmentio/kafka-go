@@ -476,3 +476,16 @@ func TestRoundRobin(t *testing.T) {
 		})
 	}
 }
+
+func TestHashBalancersReturnPartitionFromList(t *testing.T) {
+	partitions := []int{10, 20, 30}
+	msg := Message{Key: []byte("blah")}
+	// With partitions 0,1,2 both balancers select index 1 (see tables above),
+	// so with a non-contiguous partition list they must return partitions[1].
+	if p := (&Hash{}).Balance(msg, partitions...); p != 20 {
+		t.Errorf("Hash: expected 20; got %v", p)
+	}
+	if p := (&ReferenceHash{}).Balance(msg, partitions...); p != 20 {
+		t.Errorf("ReferenceHash: expected 20; got %v", p)
+	}
+}

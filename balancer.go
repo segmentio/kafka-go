@@ -177,7 +177,7 @@ func (h *Hash) Balance(msg Message, partitions ...int) int {
 		partition = -partition
 	}
 
-	return int(partition)
+	return partitions[partition]
 }
 
 // ReferenceHash is a Balancer that uses the provided hash function to determine which
@@ -224,7 +224,7 @@ func (h *ReferenceHash) Balance(msg Message, partitions ...int) int {
 	// note the type conversions here. if the uint32 hash code is not cast to
 	// an int32, we do not get the same result as sarama.
 	partition := (int32(hasher.Sum32()) & 0x7fffffff) % int32(len(partitions))
-	return int(partition)
+	return partitions[partition]
 }
 
 type randomBalancer struct {
