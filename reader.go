@@ -563,9 +563,9 @@ func (config *ReaderConfig) Validate() error {
 	}
 
 	if config.CommitInterval < 0 {
-		return fmt.Errorf("CommitInterval out of bounds: %d", config.CommitInterval) }
+		return fmt.Errorf("CommitInterval out of bounds: %d", config.CommitInterval)
+	}
 
-	
 	if config.ReadBackoffMin < 0 {
 		return fmt.Errorf("ReadBackoffMin out of bounds: %d", config.ReadBackoffMin)
 	}
